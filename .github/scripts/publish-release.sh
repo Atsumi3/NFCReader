@@ -106,11 +106,12 @@ has_release_asset() {
 
 workflow_tag_info() {
   local tag="$1"
-  local commit subject tagged_version actual_version parents parent body
+  local commit subject tagged_version tagged_run parents parent body actual_version
   commit="$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null)" || return 1
   subject="$(git show -s --format=%s "$commit")" || return 1
   [[ "$subject" =~ ^Bump\ version\ to\ ([0-9]+\.[0-9]+\.[0-9]+)\ \(release\ run\ ([0-9]+)\)$ ]] || return 1
   tagged_version="${BASH_REMATCH[1]}"
+  tagged_run="${BASH_REMATCH[2]}"
   [[ "$tagged_version" == "$tag" ]] || return 1
   actual_version="$(read_version_from_commit "$commit")" || return 1
   [[ "$actual_version" == "$tag" ]] || return 1
@@ -119,7 +120,7 @@ workflow_tag_info() {
   parent="$parents"
   body="$(git show -s --format=%B "$commit")" || return 1
   grep -Fxq "Source commit: $parent" <<< "$body" || return 1
-  printf '%s %s\n' "$commit" "$parent"
+  printf '%s %s %s\n' "$commit" "$parent" "$tagged_run"
 }
 
 publish_apk() {
@@ -166,9 +167,10 @@ while IFS= read -r tag; do
   tag_commit="$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null)" || continue
   workflow_tag=false
   tag_parent=""
+  tag_run_id=""
   if tag_info="$(workflow_tag_info "$tag")"; then
     workflow_tag=true
-    read -r tag_commit tag_parent <<< "$tag_info"
+    read -r tag_commit tag_parent tag_run_id <<< "$tag_info"
   fi
 
   if [[ "$workflow_tag" != true && "$tag_commit" != "$source_sha" ]]; then
@@ -183,7 +185,9 @@ while IFS= read -r tag; do
 
   if [[ "$asset_exists" == true ]]; then
     if [[ "$tag_commit" == "$source_sha" || ( "$workflow_tag" == true && "$tag_parent" == "$source_sha" ) ]]; then
-      source_release_found=true
+      if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch || "$tag_run_id" == "$run_id" ]]; then
+        source_release_found=true
+      fi
     fi
     continue
   fi
@@ -196,7 +200,9 @@ while IFS= read -r tag; do
 
   recover_release "$tag" "$tag_commit" "$release_exists"
   if [[ "$tag_parent" == "$source_sha" ]]; then
-    source_release_found=true
+    if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch || "$tag_run_id" == "$run_id" ]]; then
+      source_release_found=true
+    fi
   fi
 done < <(git for-each-ref --sort=version:refname --format='%(refname:strip=2)' refs/tags)
 

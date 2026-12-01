@@ -696,11 +696,39 @@ class PublishReleaseTests(unittest.TestCase):
         self.assert_no_branch_pushes()
 
     def test_manual_bump_choice_remains_supported(self):
-        result = self.run_publish(run_id="1001", extra_env={"BUMP": "minor"})
+        result = self.run_publish(
+            run_id="1001",
+            extra_env={"BUMP": "minor", "GITHUB_EVENT_NAME": "workflow_dispatch"},
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         target_sha = self.assert_release_commit("2.1.0", self.source_sha, "1001")
         self.assertEqual(self.remote_head(), self.source_sha)
         self.assertEqual(self.build_lines(), [f"{target_sha} 2.1.0"])
+        self.assert_no_branch_pushes()
+
+    def test_new_manual_bump_after_same_source_release_honors_bump_and_retry_is_noop(self):
+        automatic = self.run_publish(run_id="1002")
+        self.assertEqual(automatic.returncode, 0, automatic.stdout + automatic.stderr)
+        automatic_sha = self.assert_release_commit("2.0.2", self.source_sha, "1002")
+
+        self.checkout_event(self.source_sha)
+        manual = self.run_publish(
+            run_id="1003",
+            extra_env={"BUMP": "minor", "GITHUB_EVENT_NAME": "workflow_dispatch"},
+        )
+        self.assertEqual(manual.returncode, 0, manual.stdout + manual.stderr)
+        manual_sha = self.assert_release_commit("2.1.0", self.source_sha, "1003")
+        self.assertEqual(self.remote_head(), self.source_sha)
+        self.assertEqual(self.build_lines(), [f"{automatic_sha} 2.0.2", f"{manual_sha} 2.1.0"])
+
+        self.checkout_event(self.source_sha)
+        retry = self.run_publish(
+            run_id="1003",
+            extra_env={"BUMP": "minor", "GITHUB_EVENT_NAME": "workflow_dispatch"},
+        )
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        self.assertIn("already complete", retry.stdout)
+        self.assertEqual(len(self.build_lines()), 2)
         self.assert_no_branch_pushes()
 
 

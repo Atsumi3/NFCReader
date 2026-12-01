@@ -349,6 +349,51 @@ class PublishReleaseTests(unittest.TestCase):
         self.git(repo, "push", "origin", f"refs/tags/{version}:refs/tags/{version}")
         return target_sha
 
+    def add_legacy_release_tag(self):
+        self.tag_counter += 1
+        repo = self.root / f"legacy-release-{self.tag_counter}"
+        self.git(None, "clone", str(self.remote), str(repo))
+        self.git(repo, "checkout", "--orphan", f"legacy-{self.tag_counter}")
+        self.git(repo, "rm", "-rf", ".", check=False)
+        (repo / "legacy.txt").write_text("historical source\n")
+        self.git(repo, "add", "legacy.txt")
+        self.git(repo, "commit", "-m", ":cat:")
+        legacy_sha = self.git(repo, "rev-parse", "HEAD").stdout.strip()
+        self.git(repo, "tag", "1.0.0", legacy_sha)
+        self.git(repo, "push", "origin", "refs/tags/1.0.0:refs/tags/1.0.0")
+        return legacy_sha
+
+    def add_unmerged_workflow_tag(self, version, run_id):
+        self.tag_counter += 1
+        repo = self.root / f"unmerged-release-{self.tag_counter}"
+        self.git(None, "clone", str(self.remote), str(repo))
+        self.git(repo, "checkout", "--orphan", f"unmerged-{self.tag_counter}")
+        self.git(repo, "rm", "-rf", ".", check=False)
+        (repo / "gradle.properties").write_text(
+            "VERSION_MAJOR=2\nVERSION_MINOR=0\nVERSION_PATCH=1\n"
+        )
+        (repo / "unmerged.txt").write_text("not on develop\n")
+        self.git(repo, "add", "gradle.properties", "unmerged.txt")
+        self.git(repo, "commit", "-m", "Unmerged source")
+        source_sha = self.git(repo, "rev-parse", "HEAD").stdout.strip()
+        major, minor, patch = version.split(".")
+        (repo / "gradle.properties").write_text(
+            f"VERSION_MAJOR={major}\nVERSION_MINOR={minor}\nVERSION_PATCH={patch}\n"
+        )
+        self.git(repo, "add", "gradle.properties")
+        self.git(
+            repo,
+            "commit",
+            "-m",
+            f"Bump version to {version} (release run {run_id})",
+            "-m",
+            f"Source commit: {source_sha}",
+        )
+        release_sha = self.git(repo, "rev-parse", "HEAD").stdout.strip()
+        self.git(repo, "tag", version, release_sha)
+        self.git(repo, "push", "origin", f"refs/tags/{version}:refs/tags/{version}")
+        return source_sha, release_sha
+
     def checkout_event(self, sha):
         self.git(
             self.work,
@@ -595,6 +640,59 @@ class PublishReleaseTests(unittest.TestCase):
         target_sha = self.assert_release_commit("2.5.1", source_sha, "901")
         self.assertEqual(self.remote_head(), source_sha)
         self.assertEqual(self.build_lines(), [f"{target_sha} 2.5.1"])
+        self.assert_no_branch_pushes()
+
+    def test_unrelated_historical_release_with_differently_named_asset_is_untouched(self):
+        legacy_sha = self.add_legacy_release_tag()
+        state = self.release_state()
+        state["1.0.0"] = {
+            "tagName": "1.0.0",
+            "target": legacy_sha,
+            "assets": [
+                {"name": "nfcreader-debug-1_0_0.apk", "content": "historical APK"}
+            ],
+        }
+        self.set_release_state(state)
+
+        result = self.run_publish(run_id="1002")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        target_sha = self.assert_release_commit("2.0.2", self.source_sha, "1002")
+        self.assertEqual(self.remote_head(), self.source_sha)
+        self.assertEqual(self.remote_tag_commit("1.0.0"), legacy_sha)
+        self.assertNotIn("gradle.properties", self.git(
+            self.work, "ls-tree", "-r", "--name-only", legacy_sha
+        ).stdout.splitlines())
+        self.assertEqual(
+            self.release_state()["1.0.0"]["assets"],
+            [{"name": "nfcreader-debug-1_0_0.apk", "content": "historical APK"}],
+        )
+        self.assertFalse(
+            any(call[:3] == ["release", "view", "1.0.0"] for call in self.gh_calls())
+        )
+        self.assertFalse(self.gh_calls("upload"))
+        self.assertEqual(self.build_lines(), [f"{target_sha} 2.0.2"])
+        self.assert_no_branch_pushes()
+
+    def test_workflow_tag_with_source_outside_develop_is_not_recovered(self):
+        outsider_source, pending_sha = self.add_unmerged_workflow_tag("2.0.2", "1101")
+        self.checkout_event(self.source_sha)
+        ancestry = self.git(
+            self.work,
+            "merge-base",
+            "--is-ancestor",
+            outsider_source,
+            "refs/remotes/origin/develop",
+            check=False,
+        )
+        self.assertNotEqual(ancestry.returncode, 0)
+
+        result = self.run_publish(run_id="1102", sha=self.source_sha)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        target_sha = self.assert_release_commit("2.0.3", self.source_sha, "1102")
+        self.assertEqual(self.remote_tag_commit("2.0.2"), pending_sha)
+        self.assertNotIn("2.0.2", self.release_state())
+        self.assertEqual(self.build_lines(), [f"{target_sha} 2.0.3"])
+        self.assertEqual([call[2] for call in self.gh_calls("create")], ["2.0.3"])
         self.assert_no_branch_pushes()
 
     def test_manual_bump_choice_remains_supported(self):

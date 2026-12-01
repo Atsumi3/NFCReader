@@ -106,7 +106,7 @@ has_release_asset() {
 
 workflow_tag_info() {
   local tag="$1"
-  local commit subject tagged_version actual_version parent
+  local commit subject tagged_version actual_version parents parent body
   commit="$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null)" || return 1
   subject="$(git show -s --format=%s "$commit")" || return 1
   [[ "$subject" =~ ^Bump\ version\ to\ ([0-9]+\.[0-9]+\.[0-9]+)\ \(release\ run\ ([0-9]+)\)$ ]] || return 1
@@ -114,7 +114,11 @@ workflow_tag_info() {
   [[ "$tagged_version" == "$tag" ]] || return 1
   actual_version="$(read_version_from_commit "$commit")" || return 1
   [[ "$actual_version" == "$tag" ]] || return 1
-  parent="$(git rev-parse --verify "$commit^" 2>/dev/null)" || return 1
+  parents="$(git show -s --format=%P "$commit")" || return 1
+  [[ -n "$parents" && "$parents" != *" "* ]] || return 1
+  parent="$parents"
+  body="$(git show -s --format=%B "$commit")" || return 1
+  grep -Fxq "Source commit: $parent" <<< "$body" || return 1
   printf '%s %s\n' "$commit" "$parent"
 }
 
@@ -167,18 +171,31 @@ while IFS= read -r tag; do
     read -r tag_commit tag_parent <<< "$tag_info"
   fi
 
+  if [[ "$workflow_tag" != true && "$tag_commit" != "$source_sha" ]]; then
+    continue
+  fi
+
   load_release_assets "$tag"
   asset_exists=false
   if [[ "$release_exists" == true ]] && has_release_asset "nfcreader-$tag.apk"; then
     asset_exists=true
   fi
 
-  if [[ "$asset_exists" != true && ( "$release_exists" == true || "$workflow_tag" == true ) ]]; then
-    recover_release "$tag" "$tag_commit" "$release_exists"
-    asset_exists=true
+  if [[ "$asset_exists" == true ]]; then
+    if [[ "$tag_commit" == "$source_sha" || ( "$workflow_tag" == true && "$tag_parent" == "$source_sha" ) ]]; then
+      source_release_found=true
+    fi
+    continue
   fi
 
-  if [[ "$asset_exists" == true && ( "$tag_commit" == "$source_sha" || ( "$workflow_tag" == true && "$tag_parent" == "$source_sha" ) ) ]]; then
+  [[ "$workflow_tag" == true ]] || continue
+  if ! git merge-base --is-ancestor "$tag_parent" refs/remotes/origin/develop; then
+    echo "Skipping recovery for $tag: source $tag_parent is not on develop."
+    continue
+  fi
+
+  recover_release "$tag" "$tag_commit" "$release_exists"
+  if [[ "$tag_parent" == "$source_sha" ]]; then
     source_release_found=true
   fi
 done < <(git for-each-ref --sort=version:refname --format='%(refname:strip=2)' refs/tags)

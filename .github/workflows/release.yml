@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Version part to bump"
+        description: "Version part to bump for a release or artifact-only APK"
         type: choice
         options:
           - patch
@@ -15,7 +15,7 @@ on:
           - major
         default: patch
       artifact_only:
-        description: Build and upload an artifact without bumping or publishing a release
+        description: Build and upload an artifact without committing a version bump or publishing a release; APKs use the selected bump
         type: boolean
         default: false
       artifact_format:
@@ -108,6 +108,17 @@ jobs:
             exit 1
           fi
 
+      - name: Resolve APK artifact version
+        id: artifact-version
+        if: ${{ inputs.artifact_only && inputs.artifact_format == 'apk' }}
+        env:
+          ARTIFACT_VERSION_ONLY: "true"
+          BUMP: ${{ inputs.bump || 'patch' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(bash .github/scripts/publish-release.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Test and build signed artifact
         if: ${{ inputs.artifact_only }}
         env:
@@ -117,9 +128,16 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           FORMAT: ${{ inputs.artifact_format }}
           PLAY_VERSION_CODE: ${{ inputs.play_version_code }}
+          ARTIFACT_VERSION: ${{ steps.artifact-version.outputs.version }}
         run: |
           args=(testDebugUnitTest)
-          if [[ "$FORMAT" == "aab" ]]; then args+=(bundleRelease); else args+=(assembleRelease); fi
+          if [[ "$FORMAT" == "aab" ]]; then
+            args+=(bundleRelease)
+          else
+            args+=(assembleRelease)
+            IFS=. read -r major minor patch <<< "$ARTIFACT_VERSION"
+            args+=("-PVERSION_MAJOR=$major" "-PVERSION_MINOR=$minor" "-PVERSION_PATCH=$patch")
+          fi
           if [[ -n "$PLAY_VERSION_CODE" ]]; then args+=("-PplayVersionCode=$PLAY_VERSION_CODE"); fi
           ./gradlew "${args[@]}"
 

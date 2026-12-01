@@ -706,6 +706,31 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(self.build_lines(), [f"{target_sha} 2.1.0"])
         self.assert_no_branch_pushes()
 
+    def test_artifact_only_apk_version_uses_latest_tag_without_publishing(self):
+        self.add_version_tag(self.source_sha, "2.0.2", "1201")
+        self.checkout_event(self.source_sha)
+
+        result = self.run_publish(
+            run_id="1202",
+            extra_env={
+                "ARTIFACT_VERSION_ONLY": "true",
+                "BUMP": "patch",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "2.0.3")
+        self.assertEqual(self.build_lines(), [])
+        self.assertEqual(self.gh_calls("create"), [])
+        self.assertEqual(self.gh_calls("upload"), [])
+        self.assert_no_branch_pushes()
+
+        workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "release.yml"
+        workflow_text = workflow.read_text()
+        self.assertIn('ARTIFACT_VERSION_ONLY: "true"', workflow_text)
+        self.assertIn("ARTIFACT_VERSION: ${{ steps.artifact-version.outputs.version }}", workflow_text)
+        self.assertIn('"-PVERSION_MAJOR=$major" "-PVERSION_MINOR=$minor" "-PVERSION_PATCH=$patch"', workflow_text)
+
     def test_new_manual_bump_after_same_source_release_honors_bump_and_retry_is_noop(self):
         automatic = self.run_publish(run_id="1002")
         self.assertEqual(automatic.returncode, 0, automatic.stdout + automatic.stderr)

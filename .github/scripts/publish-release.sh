@@ -160,6 +160,12 @@ fi
 baseline_version="$(read_version_from_commit "$source_sha")" || fail "Source commit $source_sha has an invalid gradle.properties version."
 fetch_release_refs
 
+if [[ "${ARTIFACT_VERSION_ONLY:-false}" == true ]]; then
+  latest_version="$(highest_version "$baseline_version")"
+  next_version "$latest_version" "$bump"
+  exit 0
+fi
+
 source_release_found=false
 while IFS= read -r tag; do
   [[ -n "$tag" ]] || continue

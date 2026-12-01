@@ -33,7 +33,7 @@ if len(args) < 2 or args[0] != "release":
 
 action = args[1]
 if action == "list":
-    print("\n".join(sorted(state)))
+    print("\n".join(sorted(tag for tag, release in state.items() if not release.get("isDraft", False))))
 elif action == "view":
     tag = args[2]
     release = state.get(tag)
@@ -41,9 +41,24 @@ elif action == "view":
         sys.exit(1)
     assets = release.get("assets", [])
     if "--jq" in args:
-        print("\n".join(asset["name"] for asset in assets))
+        query = args[args.index("--jq") + 1]
+        if query == ".assets[].name":
+            print("\n".join(asset["name"] for asset in assets))
+        elif query == ".isDraft":
+            print(str(release.get("isDraft", False)).lower())
+        else:
+            print(f"unexpected release view query: {query}", file=sys.stderr)
+            sys.exit(2)
     else:
-        print(json.dumps({"tagName": tag, "assets": assets}))
+        print(json.dumps({"tagName": tag, "assets": assets, "isDraft": release.get("isDraft", False)}))
+elif action == "edit":
+    tag = args[2]
+    release = state.get(tag)
+    if release is None or "--draft=false" not in args:
+        print("unexpected release edit", file=sys.stderr)
+        sys.exit(2)
+    release["isDraft"] = False
+    state_path.write_text(json.dumps(state))
 elif action in ("create", "upload"):
     tag = args[2]
     apk = Path(args[3])
@@ -71,6 +86,7 @@ elif action in ("create", "upload"):
         state[tag] = {
             "tagName": tag,
             "target": remote_tag.stdout.strip(),
+            "isDraft": False,
             "assets": [],
         }
     else:
@@ -555,6 +571,34 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(self.remote_head(), newer_sha)
         self.assertEqual(self.release_state()["2.0.3"]["target"], new_release_sha)
         self.assertTrue(self.gh_calls("upload"))
+        self.assert_no_branch_pushes()
+
+    def test_draft_release_with_uploaded_asset_is_rebuilt_and_published_from_tag_commit(self):
+        pending_sha = self.add_version_tag(self.source_sha, "2.0.2", "451")
+        state = self.release_state()
+        state["2.0.2"] = {
+            "tagName": "2.0.2",
+            "target": pending_sha,
+            "isDraft": True,
+            "assets": [{"name": "nfcreader-2.0.2.apk", "content": "uploaded-before-interruption"}],
+        }
+        self.set_release_state(state)
+
+        self.checkout_event(self.source_sha)
+        result = self.run_publish(run_id="452", sha=self.source_sha)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        release = self.release_state()["2.0.2"]
+        self.assertFalse(release["isDraft"])
+        self.assertEqual(release["target"], pending_sha)
+        self.assertEqual(
+            release["assets"],
+            [{"name": "nfcreader-2.0.2.apk", "content": f"commit={pending_sha}\nversion=2.0.2\n"}],
+        )
+        self.assertEqual(self.build_lines(), [f"{pending_sha} 2.0.2"])
+        self.assertEqual(self.gh_calls("create"), [])
+        self.assertIn("--clobber", self.gh_calls("upload")[0])
+        self.assertIn("--draft=false", self.gh_calls("edit")[0])
+        self.assertEqual(self.remote_head(), self.source_sha)
         self.assert_no_branch_pushes()
 
     def test_stale_queued_source_is_rejected_before_build(self):

@@ -94,9 +94,11 @@ load_release_assets() {
   local version="$1"
   if release_assets="$(gh release view "$version" --json assets --jq '.assets[].name' 2>/dev/null)"; then
     release_exists=true
+    release_is_draft="$(gh release view "$version" --json isDraft --jq '.isDraft')"
   else
     release_exists=false
     release_assets=""
+    release_is_draft=false
   fi
 }
 
@@ -126,9 +128,13 @@ workflow_tag_info() {
 publish_apk() {
   local version="$1"
   local release_already_exists="$2"
+  local release_is_draft="${3:-false}"
 
   if [[ "$release_already_exists" == true ]]; then
     gh release upload "$version" "nfcreader-$version.apk" --clobber
+    if [[ "$release_is_draft" == true ]]; then
+      gh release edit "$version" --draft=false
+    fi
   else
     gh release create "$version" "nfcreader-$version.apk" \
       --verify-tag \
@@ -141,12 +147,13 @@ recover_release() {
   local version="$1"
   local tag_commit="$2"
   local release_already_exists="$3"
+  local release_is_draft="$4"
   local tagged_version
   tagged_version="$(read_version_from_commit "$tag_commit")" || fail "Tag $version does not contain a valid gradle.properties version."
   [[ "$tagged_version" == "$version" ]] || fail "Tag $version points to a commit with version $tagged_version."
   git checkout --detach "$tag_commit"
   build_apk "$version" "$tag_commit"
-  publish_apk "$version" "$release_already_exists"
+  publish_apk "$version" "$release_already_exists" "$release_is_draft"
 }
 
 source_sha="$(git rev-parse --verify HEAD^{commit})"
@@ -189,7 +196,7 @@ while IFS= read -r tag; do
     asset_exists=true
   fi
 
-  if [[ "$asset_exists" == true ]]; then
+  if [[ "$asset_exists" == true && "$release_is_draft" != true ]]; then
     if [[ "$tag_commit" == "$source_sha" || ( "$workflow_tag" == true && "$tag_parent" == "$source_sha" ) ]]; then
       if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch || "$tag_run_id" == "$run_id" ]]; then
         source_release_found=true
@@ -204,7 +211,7 @@ while IFS= read -r tag; do
     continue
   fi
 
-  recover_release "$tag" "$tag_commit" "$release_exists"
+  recover_release "$tag" "$tag_commit" "$release_exists" "$release_is_draft"
   if [[ "$tag_parent" == "$source_sha" ]]; then
     if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch || "$tag_run_id" == "$run_id" ]]; then
       source_release_found=true

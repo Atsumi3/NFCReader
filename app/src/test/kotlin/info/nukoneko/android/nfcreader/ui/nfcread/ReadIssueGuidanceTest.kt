@@ -27,6 +27,30 @@ class ReadIssueGuidanceTest {
     }
 
     @Test
+    fun reportedTransmitLimitUsesProtocolNeutralRequestGuidance() {
+        assertEquals(
+            R.string.issue_guidance_request_limit,
+            readIssueGuidanceResource(
+                ReadIssue(
+                    ReadIssueKind.UNSUPPORTED_TECHNOLOGY,
+                    "Read request exceeds Android's reported transmit limit.",
+                    "block 0",
+                ),
+            ),
+        )
+        assertEquals(
+            R.string.issue_guidance_request_limit,
+            readIssueGuidanceResource(
+                ReadIssue(
+                    ReadIssueKind.UNSUPPORTED_TECHNOLOGY,
+                    "APDU exceeds Android's reported transmit limit.",
+                    "READ RECORD",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun missingNfcAReaderIsScopedToThatTechnology() {
         val issue = ReadIssue(
             ReadIssueKind.UNSUPPORTED_TECHNOLOGY,

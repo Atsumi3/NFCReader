@@ -13,7 +13,7 @@ internal fun readIssueGuidanceResource(issue: ReadIssue): Int = when (issue.kind
         issue.operation == "android.nfc.tech.NfcA" && issue.message.startsWith("No Android technology reader") ->
             R.string.issue_guidance_nfc_a_no_reader
         issue.message.startsWith("APDU returned status word ") -> R.string.issue_guidance_apdu_status
-        issue.message.contains("reported transmit limit") -> R.string.issue_guidance_apdu_limit
+        issue.message.contains("reported transmit limit") -> R.string.issue_guidance_request_limit
         issue.message.startsWith("NFC-V UID is not the expected 8-byte form") ->
             R.string.issue_guidance_nfcv_uid
         else -> R.string.issue_guidance_unsupported

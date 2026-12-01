@@ -197,6 +197,10 @@ while IFS= read -r tag; do
   fi
 
   if [[ "$asset_exists" == true && "$release_is_draft" != true ]]; then
+    if [[ "$workflow_tag" == true && "$tag_run_id" == "$run_id" ]]; then
+      echo "A release for run $run_id is already complete."
+      exit 0
+    fi
     if [[ "$tag_commit" == "$source_sha" || ( "$workflow_tag" == true && "$tag_parent" == "$source_sha" ) ]]; then
       if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch || "$tag_run_id" == "$run_id" ]]; then
         source_release_found=true
@@ -207,11 +211,18 @@ while IFS= read -r tag; do
 
   [[ "$workflow_tag" == true ]] || continue
   if ! git merge-base --is-ancestor "$tag_parent" refs/remotes/origin/develop; then
+    if [[ "$tag_run_id" == "$run_id" ]]; then
+      fail "Release tag $tag for run $run_id cannot be recovered because source $tag_parent is not on develop."
+    fi
     echo "Skipping recovery for $tag: source $tag_parent is not on develop."
     continue
   fi
 
   recover_release "$tag" "$tag_commit" "$release_exists" "$release_is_draft"
+  if [[ "$tag_run_id" == "$run_id" ]]; then
+    echo "Recovered release for run $run_id from tag $tag."
+    exit 0
+  fi
   if [[ "$tag_parent" == "$source_sha" ]]; then
     if [[ "${GITHUB_EVENT_NAME:-}" != workflow_dispatch || "$tag_run_id" == "$run_id" ]]; then
       source_release_found=true

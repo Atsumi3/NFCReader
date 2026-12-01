@@ -800,6 +800,72 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(len(self.build_lines()), 2)
         self.assert_no_branch_pushes()
 
+    def test_manual_rerun_after_newer_auto_release_does_not_create_duplicate(self):
+        manual = self.run_publish(
+            run_id="1301",
+            extra_env={"BUMP": "minor", "GITHUB_EVENT_NAME": "workflow_dispatch"},
+        )
+        self.assertEqual(manual.returncode, 0, manual.stdout + manual.stderr)
+        first_sha = self.assert_release_commit("2.1.0", self.source_sha, "1301")
+
+        newer_sha = self.push_source_commit("New source after manual release")
+        self.checkout_event(newer_sha)
+        automatic = self.run_publish(run_id="1302", sha=newer_sha)
+        self.assertEqual(automatic.returncode, 0, automatic.stdout + automatic.stderr)
+        second_sha = self.assert_release_commit("2.1.1", newer_sha, "1302")
+
+        self.checkout_event(newer_sha)
+        rerun = self.run_publish(
+            run_id="1301",
+            sha=newer_sha,
+            extra_env={"BUMP": "minor", "GITHUB_EVENT_NAME": "workflow_dispatch"},
+        )
+        self.assertEqual(rerun.returncode, 0, rerun.stdout + rerun.stderr)
+        self.assertIn("run 1301 is already complete", rerun.stdout)
+        self.assertEqual(self.build_lines(), [f"{first_sha} 2.1.0", f"{second_sha} 2.1.1"])
+        self.assertEqual(len(self.gh_calls("create")), 2)
+        self.assertNotIn("2.2.0", self.release_state())
+        self.assertEqual(self.remote_head(), newer_sha)
+        self.assert_no_branch_pushes()
+
+    def test_pending_same_run_recovery_does_not_release_new_checkout_source(self):
+        first = self.run_publish(
+            run_id="1401",
+            extra_env={
+                "BUMP": "minor",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GH_FAIL_CREATE_ONCE": self.gh_failure_marker,
+            },
+        )
+        self.assertNotEqual(first.returncode, 0)
+        self.assertIn("simulated release creation failure", first.stderr)
+        tag_sha = self.remote_tag_commit("2.1.0")
+
+        newer_sha = self.push_source_commit("New source before manual release retry")
+        self.checkout_event(newer_sha)
+        retry = self.run_publish(
+            run_id="1401",
+            sha=newer_sha,
+            extra_env={
+                "BUMP": "minor",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GH_FAIL_CREATE_ONCE": self.gh_failure_marker,
+            },
+        )
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        self.assertIn("Recovered release for run 1401 from tag 2.1.0", retry.stdout)
+        release = self.release_state()["2.1.0"]
+        self.assertEqual(release["target"], tag_sha)
+        self.assertEqual(
+            release["assets"][0]["content"],
+            f"commit={tag_sha}\nversion=2.1.0\n",
+        )
+        self.assertEqual(self.build_lines(), [f"{tag_sha} 2.1.0", f"{tag_sha} 2.1.0"])
+        self.assertEqual(len(self.gh_calls("create")), 2)
+        self.assertNotIn("2.1.1", self.release_state())
+        self.assertEqual(self.remote_head(), newer_sha)
+        self.assert_no_branch_pushes()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

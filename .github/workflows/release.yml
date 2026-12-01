@@ -15,7 +15,7 @@ on:
           - major
         default: patch
       artifact_only:
-        description: Build and upload an artifact without committing a version bump or publishing a release; APKs use the selected bump
+        description: Build and upload without publishing. The selected APK bump is not recorded, so a later published release may have a lower versionCode.
         type: boolean
         default: false
       artifact_format:

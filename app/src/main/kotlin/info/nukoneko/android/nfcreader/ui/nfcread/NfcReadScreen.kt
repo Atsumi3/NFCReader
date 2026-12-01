@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -538,9 +540,15 @@ private fun LazyListScope.addTechnologyDetails(
     }
     item(key = "coverage:${entity.techName}") {
         SectionTitle(stringResource(R.string.coverage_section))
+        Text(
+            stringResource(R.string.coverage_explanation),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         result.coverageDetails.dropLast(1).forEach { detail ->
             Text(
-                stringResource(R.string.coverage_detail, detail.scope, detail.unit, stringResource(if (detail.isComplete) R.string.complete else R.string.partial)),
+                stringResource(R.string.coverage_detail, detail.scope, detail.unit, stringResource(readCoverageLabelResource(detail))),
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
             detail.expectedRange?.let {
@@ -551,7 +559,7 @@ private fun LazyListScope.addTechnologyDetails(
             }
         }
         Text(
-            stringResource(R.string.coverage_detail, result.coverage.scope, result.coverage.unit, stringResource(if (result.coverage.isComplete) R.string.complete else R.string.partial)),
+            stringResource(R.string.coverage_detail, result.coverage.scope, result.coverage.unit, stringResource(readCoverageLabelResource(result.coverage))),
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         result.coverage.expectedRange?.let {
@@ -614,8 +622,15 @@ private fun TechnologyHeader(
             stringResource(R.string.technology_outcome, stringResource(readOutcomeLabelResource(entity.readResult.outcome))),
             style = MaterialTheme.typography.bodySmall,
         )
+        readOutcomeDetailResource(entity.readResult.outcome)?.let { detailResource ->
+            Text(
+                stringResource(detailResource),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
-            stringResource(R.string.coverage_summary, entity.readResult.coverage.scope, stringResource(if (entity.readResult.coverage.isComplete) R.string.complete else R.string.partial)),
+            stringResource(R.string.coverage_summary, entity.readResult.coverage.scope, stringResource(readCoverageLabelResource(entity.readResult.coverage))),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -645,17 +660,29 @@ private fun SectionTitle(title: String) {
 
 @Composable
 private fun ValueRow(field: NfcField, onCopy: (String, String) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Text(field.label, style = MaterialTheme.typography.labelMedium)
-        Row(verticalAlignment = Alignment.Top) {
-            SelectionContainer(Modifier.weight(1f)) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(field.label, style = MaterialTheme.typography.labelMedium)
+            SelectionContainer(Modifier.fillMaxWidth()) {
                 Text(
                     field.value ?: "-",
+                    modifier = Modifier.fillMaxWidth(),
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            TextButton(onClick = { onCopy(field.label, field.value ?: "") }) {
+            TextButton(
+                onClick = { onCopy(field.label, field.value ?: "") },
+                modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
+            ) {
                 Text(stringResource(R.string.copy_value))
             }
         }
@@ -673,38 +700,45 @@ private fun RawChunkRow(
     onToggle: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Text(
-            "$label${location?.let { " [$it]" }.orEmpty()} — $capturedBytes/$sourceBytes bytes",
-            style = MaterialTheme.typography.labelMedium,
-        )
-        val preview = value.take(RAW_PREVIEW_HEX_CHARS)
-        SelectionContainer {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(
-                if (expanded) value else preview + if (value.length > preview.length) "…" else "",
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = if (expanded) {
-                    Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())
-                } else {
-                    Modifier.fillMaxWidth()
-                },
+                "$label${location?.let { " [$it]" }.orEmpty()} — $capturedBytes/$sourceBytes bytes",
+                style = MaterialTheme.typography.labelMedium,
             )
-        }
-        val toggleLabel = stringResource(if (expanded) R.string.hide_raw_chunk else R.string.show_raw_chunk)
-        val copyLabel = stringResource(R.string.copy_raw_chunk)
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(
-                onClick = onToggle,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = toggleLabel },
-            ) {
-                Text(toggleLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+            val preview = value.take(RAW_PREVIEW_HEX_CHARS)
+            SelectionContainer {
+                Text(
+                    if (expanded) value else preview + if (value.length > preview.length) "…" else "",
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = if (expanded) {
+                        Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                )
             }
-            TextButton(
-                onClick = onCopy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = copyLabel },
-            ) {
-                Text(copyLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+            val toggleLabel = stringResource(if (expanded) R.string.hide_raw_chunk else R.string.show_raw_chunk)
+            val copyLabel = stringResource(R.string.copy_raw_chunk)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onToggle,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = toggleLabel },
+                ) {
+                    Text(toggleLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                }
+                TextButton(
+                    onClick = onCopy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = copyLabel },
+                ) {
+                    Text(copyLabel, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                }
             }
         }
     }
@@ -712,11 +746,20 @@ private fun RawChunkRow(
 
 @Composable
 private fun IssueRow(issue: ReadIssue) {
-    Text(
-        "${issue.kind}${issue.operation?.let { " ($it)" }.orEmpty()}: ${issue.message}",
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.bodySmall,
-    )
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            "${issue.kind}${issue.operation?.let { " ($it)" }.orEmpty()}: ${issue.message}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text(
+            stringResource(readIssueGuidanceResource(issue)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -783,6 +826,17 @@ private fun NfcInformationScreen(isPrivacy: Boolean, modifier: Modifier = Modifi
 }
 
 private const val RAW_PREVIEW_HEX_CHARS = 256
+
+@Preview(name = "Narrow / large text", showBackground = true, widthDp = 320, fontScale = 1.5f)
+@Composable
+private fun ValueRowNarrowLargeTextPreview() {
+    NfcReaderTheme {
+        ValueRow(
+            field = NfcField("IsoDep.PPSE.statusWord", "6A82 6A82 6A82 6A82 6A82 6A82"),
+            onCopy = { _, _ -> },
+        )
+    }
+}
 
 @Preview(showBackground = true)
 @Composable
